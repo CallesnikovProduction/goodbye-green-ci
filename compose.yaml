@@ -1,0 +1,140 @@
+name: goodbye-green-ci
+services:
+  freellmapi:
+    image: ${FREELLMAPI_IMAGE:-ghcr.io/tashfeenahmed/freellmapi:latest}
+    init: true
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      FREELLMAPI_HOST_BIND: 127.0.0.1
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Run ./lab init first}
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-3001}:3001"
+    volumes:
+      - gateway-data:/app/server/data
+    networks:
+      - inference-backend
+      - provider-egress
+    security_opt:
+      - no-new-privileges:true
+    cpus: ${GATEWAY_CPUS:-2.0}
+    mem_limit: ${GATEWAY_MEMORY:-2g}
+    pids_limit: 256
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3001/api/ping').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 12
+    restart: unless-stopped
+
+  relay:
+    image: nginx:1.28-alpine
+    entrypoint: [nginx, -g, 'daemon off;']
+    user: "${LAB_UID:-1000}:${LAB_GID:-1000}"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=128m,mode=1777
+    volumes:
+      - ./docker/relay/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./secrets:/run/lab-secrets:ro
+    networks:
+      - inference-backend
+      - lab-internal
+    depends_on:
+      freellmapi:
+        condition: service_healthy
+    cpus: 1.0
+    mem_limit: 256m
+    pids_limit: 64
+    restart: unless-stopped
+
+  agent:
+    build:
+      context: .
+      dockerfile: docker/agent/Dockerfile
+      args:
+        DSH_VERSION: ${DSH_VERSION:-0.2.2-rc.5}
+        LAB_UID: ${LAB_UID:-1000}
+        LAB_GID: ${LAB_GID:-1000}
+    image: goodbye-green-ci-agent:${DSH_VERSION:-0.2.2-rc.5}
+    user: "${LAB_UID:-1000}:${LAB_GID:-1000}"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    working_dir: /workspace
+    environment:
+      HOME: /home/lab
+      DSH_HOME: /home/lab/.dsh
+      XDG_CACHE_HOME: /home/lab/.cache
+      XDG_CONFIG_HOME: /home/lab/.config
+      XDG_DATA_HOME: /home/lab/.local/share
+      FREELLMAPI_LOCAL_KEY: local-sandbox-not-a-secret
+      DSH_PERMISSION_MODE: danger-full-access
+      LAB_UI_PORT: ${HARNESS_PORT:-3080}
+      GIT_TERMINAL_PROMPT: "0"
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./workspace:/workspace:rw
+      - ./runtime/agent-home:/home/lab:rw
+      - ./config/harness.patch.yml:/opt/lab/harness.patch.yml:ro
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777
+      - /run:rw,nosuid,nodev,noexec,size=16m,mode=1777
+    shm_size: 256m
+    cpus: ${AGENT_CPUS:-4.0}
+    mem_limit: ${AGENT_MEMORY:-6g}
+    pids_limit: ${AGENT_PIDS:-512}
+    networks:
+      - lab-internal
+    depends_on:
+      relay:
+        condition: service_started
+    healthcheck:
+      test: [CMD, curl, -sS, -o, /dev/null, --max-time, '4', 'http://127.0.0.1:3081/']
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 8
+
+  # Separate UI transport: agent stays on internal network even in isolated mode.
+  ui:
+    image: goodbye-green-ci-agent:${DSH_VERSION:-0.2.2-rc.5}
+    pull_policy: never
+    entrypoint: [socat]
+    command: ["TCP-LISTEN:3080,bind=0.0.0.0,reuseaddr,fork", "TCP:agent:3080"]
+    user: "${LAB_UID:-1000}:${LAB_GID:-1000}"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "127.0.0.1:${HARNESS_PORT:-3080}:3080"
+    networks:
+      - lab-internal
+      - ui-edge
+    depends_on:
+      agent:
+        condition: service_healthy
+    cpus: 0.5
+    mem_limit: 128m
+    pids_limit: 64
+
+networks:
+  ui-edge:
+    driver: bridge
+  lab-internal:
+    driver: bridge
+    internal: true
+  inference-backend:
+    driver: bridge
+    internal: true
+  provider-egress:
+    driver: bridge
+
+volumes:
+  gateway-data:

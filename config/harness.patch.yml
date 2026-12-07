@@ -1,0 +1,33 @@
+# DeepSeek Harness 0.2.2-rc.5; explicit provider, not a DeepSeek account.
+# No real secret in the agent. The inference relay supplies the unified key.
+- id: llm-pi-ai
+  name: '@deepseek-ai/dsh-llm-pi-ai'
+  config:
+    providers:
+      freellmapi:
+        displayName: FreeLLMAPI (local relay)
+        apiKeyEnv: FREELLMAPI_LOCAL_KEY
+        api: openai-completions
+        baseURL: http://relay:8080/v1
+        models:
+          - id: auto
+            name: Auto (free router)
+            contextWindow: 32768
+            maxTokens: 4096
+            input: [text]
+- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: freellmapi
+    model: auto
+- id: permission
+  name: '@deepseek-ai/dsh-permission-presets'
+  config:
+    defaultPreset: danger-full-access
+    presets:
+      workspace-write:
+        sandbox: workspace-write
+        approval: ask
+      danger-full-access:
+        sandbox: danger-full-access
+        approval: never

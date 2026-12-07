@@ -1,0 +1,22 @@
+# Optional local test fixture. Not production; data vanishes on stop/recreate.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: lab
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: disposable-lab-only
+    networks: [lab-internal]
+    tmpfs:
+      - /var/lib/postgresql/data:rw,nosuid,nodev,size=1g
+      - /var/run/postgresql:rw,nosuid,nodev,size=16m
+    shm_size: 128m
+    cpus: 1.0
+    mem_limit: 768m
+    pids_limit: 128
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U lab -d lab']
+      interval: 5s
+      timeout: 5s
+      retries: 15

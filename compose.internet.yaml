@@ -1,0 +1,9 @@
+# Добавляется ./lab только при LAB_NETWORK=internet.
+services:
+  agent:
+    networks:
+      - lab-internal
+      - agent-egress
+networks:
+  agent-egress:
+    driver: bridge
