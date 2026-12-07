@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 077
-mkdir -p "$DSH_HOME" "$HOME/.cache" "$HOME/.config" "$HOME/.local/share"
+mkdir -p "$DSH_HOME" "$HOME/.cache" "$HOME/.config" "$HOME/.local/share" "$HOME/.cargo" "$HOME/.gems"
 case "${1:-web}" in
   web)
     shift || true

@@ -1,4 +1,4 @@
-# Добавляется ./lab только при LAB_NETWORK=internet.
+# Добавляется gbgc только при LAB_NETWORK=internet.
 services:
   agent:
     networks:

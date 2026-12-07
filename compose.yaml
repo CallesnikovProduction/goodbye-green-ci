@@ -7,7 +7,7 @@ services:
       NODE_ENV: production
       PORT: "3001"
       FREELLMAPI_HOST_BIND: 127.0.0.1
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Run ./lab init first}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Run gbgc init first}
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-3001}:3001"
     volumes:
@@ -69,6 +69,10 @@ services:
     working_dir: /workspace
     environment:
       HOME: /home/lab
+      JAVA_HOME: /opt/jdks/${LAB_JAVA:-25}
+      PATH: /opt/jdks/${LAB_JAVA:-25}/bin:/opt/kotlin/bin:/opt/maven/bin:/opt/rust/bin:/home/lab/.cargo/bin:/home/lab/.gems/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      CARGO_HOME: /home/lab/.cargo
+      GEM_HOME: /home/lab/.gems
       DSH_HOME: /home/lab/.dsh
       XDG_CACHE_HOME: /home/lab/.cache
       XDG_CONFIG_HOME: /home/lab/.config

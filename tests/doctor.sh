@@ -12,6 +12,31 @@ if touch /etc/.ggci-probe 2>/dev/null; then rm -f /etc/.ggci-probe; fail 'unexpe
 f=$(mktemp /workspace/.ggci-probe.XXXXXX); rm -f "$f"
 echo 'OK: non-root, no visible Docker socket or relay secret, workspace writable'
 dsh --version
+printf 'Active Java: %s\n' "$JAVA_HOME"
+java -version
+probe=$(mktemp -d /tmp/gbgc-toolchains.XXXXXX)
+trap 'rm -rf -- "$probe"' EXIT
+printf 'public class Probe { public static void main(String[] a) { System.out.print("OK"); } }\n' > "$probe/Probe.java"
+for j in 8 17 21 25; do
+  with-java "$j" javac -d "$probe" "$probe/Probe.java"
+  [ "$(with-java "$j" java -cp "$probe" Probe)" = OK ] || fail "Java $j compile/run"
+  with-java "$j" mvn -version >/dev/null
+done
+printf 'fun main() { print("OK") }\n' > "$probe/Probe.kt"
+with-java 21 kotlinc "$probe/Probe.kt" -include-runtime -d "$probe/probe.jar"
+[ "$(with-java 21 java -jar "$probe/probe.jar")" = OK ] || fail 'Kotlin compile/run'
+mkdir -p "$probe/rust/src"
+printf '[package]\nname="gbgc-probe"\nversion="0.1.0"\nedition="2021"\n' > "$probe/rust/Cargo.toml"
+printf 'fn main() { print!("OK"); }\n' > "$probe/rust/src/main.rs"
+[ "$(cargo run --quiet --offline --manifest-path "$probe/rust/Cargo.toml")" = OK ] || fail 'Rust compile/run'
+ruby -e 'abort unless 2 + 2 == 4'
+bundle --version
+python3 -m venv "$probe/venv"
+"$probe/venv/bin/python" -c 'assert 2 + 2 == 4'
+node --version; npm --version; pnpm --version
+[ -w "$HOME/.cargo" ] && [ -w "$HOME/.gems" ] || fail 'Runtime package caches not writable'
+echo 'OK: Java 8/17/21/25, Maven, Kotlin, Rust/Cargo, Ruby/Bundler, Python venv, Node/pnpm'
+
 curl -fsS --max-time 10 http://relay:8080/healthz >/dev/null
 curl -fsS --max-time 30 http://relay:8080/v1/models | jq -e '.data | type=="array"' >/dev/null
 echo 'OK: inference relay + authenticated models endpoint'

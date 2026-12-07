@@ -5,3 +5,6 @@ secrets
 runtime
 workspace
 **/*.log
+
+**/__pycache__
+**/*.pyc

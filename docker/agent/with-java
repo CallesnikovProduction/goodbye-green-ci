@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+case "${1:-}" in 8|17|21|25) version=$1;; *) echo 'Usage: with-java 8|17|21|25 command [args...]' >&2; exit 2;; esac
+shift
+[ "$#" -gt 0 ] || { echo 'Specify a command, e.g. bash' >&2; exit 2; }
+export JAVA_HOME="/opt/jdks/$version"
+export PATH="$JAVA_HOME/bin:$PATH"
+exec "$@"

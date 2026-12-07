@@ -7,3 +7,6 @@
 !/workspace/AGENTS.md
 !/workspace/.gitkeep
 *.log
+
+__pycache__/
+*.pyc

@@ -31,6 +31,9 @@ assert provider['baseURL'] == 'http://relay:8080/v1' and provider['models'][0]['
 assert patch['agent-default-model'] == {'provider':'freellmapi','model':'auto'}
 assert patch['permission']['presets']['danger-full-access']['approval'] == 'never'
 assert 'ENCRYPTION_KEY' not in agent['environment']
-for script in ['lab','docker/agent/entrypoint.sh','tests/doctor.sh']:
+assert agent['environment']['JAVA_HOME'] == '/opt/jdks/${LAB_JAVA:-25}'
+assert agent['environment']['CARGO_HOME'] == '/home/lab/.cargo'
+assert agent['environment']['GEM_HOME'] == '/home/lab/.gems'
+for script in ['lab','gbgc','docker/agent/with-java','docker/agent/entrypoint.sh','tests/doctor.sh']:
     subprocess.run(['bash','-n',str(root/script)],check=True)
 print('PASS: YAML parse, expected topology, mount and permission invariants, Bash syntax')

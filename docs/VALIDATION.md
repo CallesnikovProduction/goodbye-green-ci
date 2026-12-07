@@ -15,11 +15,20 @@
 
 ## Acceptance на вашем хосте
 
-1. `./lab init && ./lab gateway`; создать локальный аккаунт и выбрать tool-capable бесплатные маршруты.
-2. `./lab auth && ./lab start`; проверить, что все обязательные сервисы running/healthy, UI доступен только локально.
-3. `./lab doctor --live` — реальные проверки mounts/policy, relay, GET models, сетевого режима, одного completion и tool-call response.
+1. `gbgc init && gbgc gateway`; создать локальный аккаунт и выбрать tool-capable бесплатные маршруты.
+2. `gbgc auth && gbgc start`; проверить, что все обязательные сервисы running/healthy, UI доступен только локально.
+3. `gbgc doctor --live` — реальные проверки mounts/policy, relay, GET models, сетевого режима, одного completion и tool-call response.
 4. Отправить `prompts/03-smoke.md` в DSH, проверить файл и фактические дочерние сессии/инструменты; проверить usage dashboard, что используется `auto` FreeLLMAPI.
-5. `./lab mode isolated && ./lab start && ./lab doctor --live`; убедиться в отсутствии прямого GitHub HTTPS, доступности inference и UI. Отдельно проверить host/LAN firewall в своём окружении.
+5. `gbgc mode isolated && gbgc start && gbgc doctor --live`; убедиться в отсутствии прямого GitHub HTTPS, доступности inference и UI. Отдельно проверить host/LAN firewall в своём окружении.
 6. Вернуть нужный режим. Только после этих проверок считать интеграцию рабочей для своих тестов. Если шаг не пройден, диагностировать именно его.
 
 Для локального повторения static tests: Python 3 + PyYAML; для mock test: nginx в PATH. Не нужны реальные ключи.
+
+## 0.2.0 cross-platform overlay
+
+Ниже — отдельная верификация обновления; результаты 0.1.0 выше относятся к исходному архиву, не к новой Docker-сборке.
+
+- Структурный тест YAML/mounts/permissions, `bash -n` для Linux/внутриконтейнерных скриптов, Python compilation и 6 тестов CLI (`python3 tests/test_cli.py`) — PASS в Linux с mock Docker calls, включая миграцию .env, глобальный launcher из другой папки, выбор сети и JDK, auth и UTF-8 stdin для headless. Секреты теста фиктивные, внешние запросы отсутствуют.
+- Проверки Windows PATH/registry, `.cmd`, NTFS mounts, Docker Desktop/WSL, полный build и real DSH/FreeLLMAPI не выполнялись. Не считать Windows проверенным runtime. Docker daemon и Windows отсутствуют в среде подготовки. Проверка языка выполняется при `gbgc doctor` после сборки: Java 8/17/21/25, Maven, Kotlin, Cargo, Ruby/Bundler, Python venv, Node.
+- Kotlin compiler загружается с закреплённого upstream release по HTTPS; SHA/digest не закреплены. Теги Temurin, Rust и другие mutable. Для строгой воспроизводимости зафиксируйте digests после успешной сборки.
+- Windows: дополнительно проверьте `Get-Command gbgc`, запуск из другой папки, доступность `http://127.0.0.1:3080`, запись файла агентом в `workspace`, отсутствие доступа к host profile, оба сетевых режима, реальный smoke prompt. На NTFS проверьте права секретов (ACL), не считайте Linux `chmod` переносимым.
