@@ -12,8 +12,8 @@
         models:
           - id: auto
             name: Auto (free router)
-            contextWindow: 32768
-            maxTokens: 4096
+            contextWindow: 262144
+            maxTokens: 16384
             input: [text]
 - id: agent-default-model
   name: '@deepseek-ai/dsh-agent-default-model'

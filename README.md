@@ -1,64 +1,175 @@
+![goodbye-green-ci](assets/goodbye-green-ci-banner.png)
+
 # goodbye-green-ci
 
-**A disposable, agent-driven test laboratory. Green CI is a starting point, not proof.**
+**Green CI is a starting point, not a certificate of immortality.**
 
-Локальная лаборатория для исследования собственных или явно разрешённых приложений: агенты и субагенты DeepSeek Harness, автоматическая маршрутизация FreeLLMAPI, Git, JVM, Kotlin, Rust, Ruby, Python и Node.js внутри ограниченного Docker-контейнера. Агентам разрешены команды без постоянных подтверждений. Рабочая директория — `./workspace` относительно этого репозитория, а не домашний каталог пользователя.
+[English](README.md) · [Русский](README.ru.md)
 
-Статус: **0.2.0 / cross-platform integration preview**. Конфигурация опирается на документацию upstream; реальные Docker build/up и запросы к облачным моделям в среде подготовки архива не выполнялись. Проверки и ограничения описаны в [VALIDATION.md](docs/VALIDATION.md). Не используйте для недоверенного кода на хосте с критическими активами.
+`goodbye-green-ci` is a local, containerized, agent-driven testing laboratory for your own software. It brings together DeepSeek Harness, native subagents, FreeLLMAPI and a collection of development toolchains, so you can investigate failures without turning your everyday development environment into the experiment itself.
 
-## 1. Установка: Linux или Windows
+The name is a small joke about that wonderful moment when every CI check is green, the pull request is merged, and reality politely disagrees. A passing suite tells you that the checks you wrote passed. It does not tell you that every important failure mode has been explored.
 
-Обе платформы используют один Dockerfile, одни Linux-контейнеры, одну конфигурацию FreeLLMAPI и одну Python CLI. Установка глобальной команды не требует root/admin. Java, Kotlin, Rust, Ruby, Python и Node для тестируемых проектов уже входят в образ; на хост нужен только Python 3.10+ для CLI и Docker Compose v2 (рекомендуется ≥ 2.24). Желательно 16 GB RAM и 20–35 GB свободного диска (оценка для нескольких JDK, Docker layers и зависимостей; реальные потребности зависят от проектов). Агент ограничен 6 GB по умолчанию.
+This project is not here to replace CI or manufacture red builds. It is here to make the green ones a little more convincing.
 
-### 1.1. Наложение обновления 0.2.0 на исходный архив
+> [!IMPORTANT]
+> **v0.2.0 — integration preview.** A real Windows deployment has successfully demonstrated image builds, the web interface, live model completion, toolchains and agent filesystem operations. Linux support is implemented, but the complete v0.2.0 runtime has not been independently validated there. This is a testing environment, not a certified security sandbox or a promise of unlimited free AI.
 
-`goodbye-green-ci-cross-platform-update.zip` содержит **только новые и заменённые файлы**, с корневой папкой `goodbye-green-ci/`. Распакуйте исходный `goodbye-green-ci.zip`, затем update ZIP **в ту же родительскую директорию**, разрешите замену совпадающих файлов. В результате рядом с исходными `compose.yaml`, `config/`, `workspace/` находятся `gbgc.py`, `gbgc`, `gbgc.cmd`. Не создавайте вложенную `goodbye-green-ci/goodbye-green-ci`.
+## Contents
 
-Обновление не содержит `.env`, `secrets/`, `runtime/`, workspace или gateway volume. Если прежний стек уже запущен, сначала остановите его старой командой `./lab down` (без `-v`), сделайте резервную копию. Новый `gbgc init` сохраняет ключи и добавляет отсутствующий `LAB_JAVA=25`. `lab` остаётся совместимым Linux-алиасом. Исходный архив необходим: update сам по себе не является полным проектом.
+- [What can I use it for?](#what-can-i-use-it-for)
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Installation on Linux](#installation-on-linux)
+- [Installation on Windows](#installation-on-windows)
+- [First launch — both platforms](#first-launch--both-platforms)
+- [Run your first experiment](#run-your-first-experiment)
+- [Languages and toolchains](#languages-and-toolchains)
+- [Configuration and network modes](#configuration-and-network-modes)
+- [Command reference](#command-reference)
+- [Stopping, restarting and removing the lab](#stopping-restarting-and-removing-the-lab)
+- [Security and practical limits](#security-and-practical-limits)
+- [Troubleshooting](#troubleshooting)
+- [Validation and contributing](#validation-and-contributing)
 
-### 1.2. Linux (Arch/Omarchy, Ubuntu и др.)
+## What can I use it for?
 
-Если Docker ещё не установлен, для Arch/Omarchy:
+The lab gives coding agents a place to read a repository, execute commands, compile programs, write tests and collect evidence. Native subagents can investigate independent parts of the same problem, with a coordinator bringing their findings together.
 
-```bash
-sudo pacman -S --needed docker docker-compose python unzip
-sudo systemctl enable --now docker
-docker info
-docker compose version
+| Experiment | What to investigate |
+| --- | --- |
+| Regression testing | Previously passing behavior, boundary cases, missing assertions |
+| Concurrency testing | Race conditions, deadlocks, shared state, cancellation |
+| Transaction testing | Atomicity, rollback, retries, idempotency, consistency |
+| Load and stress testing | Throughput, latency, saturation and error rates under bounded local load |
+| Resilience testing | Timeouts, unavailable dependencies, malformed responses and recovery |
+| API and UI logic | Unexpected inputs, validation, state transitions and integration failures |
+| Independent review | Reproduce another agent's finding before accepting it |
+
+All of these are tasks you can assign to the agents, **not prebuilt testing engines guaranteed to find every bug**. The lab provides execution and orchestration; your test design, evidence and judgment still matter. Browser automation, Android emulators and privileged fault injection require additional infrastructure.
+
+Use only applications you own or have explicit authorization to test. Stress testing belongs on a disposable local instance, never an unsuspecting production server. The idea is to give your own application a bad day, not someone else's infrastructure.
+
+## How it works
+
+```mermaid
+flowchart LR
+    Host[Local browser / gbgc CLI] -->|localhost:3080| UI[UI forwarder]
+    UI --> A[DeepSeek Harness]
+    A --> S[Native subagents]
+    A -->|OpenAI-compatible API| R[Inference relay]
+    R -->|Authenticated requests| G[FreeLLMAPI]
+    G --> P[Configured model providers]
+    Host -->|localhost:3001| G
+    A --> W[Workspace and sandbox HOME]
+    A -. internet mode .-> I[Git / package registries / Internet]
+    A -. optional .-> DB[Disposable PostgreSQL]
 ```
 
-На других дистрибутивах используйте [официальную инструкцию Docker Engine](https://docs.docker.com/engine/install/), [Compose](https://docs.docker.com/compose/install/). Доступ к Docker без sudo должен быть заранее настроен; членство в docker group даёт широкие привилегии на хост. Не запускайте CLI от root.
+- **DeepSeek Harness:** the agent runtime and web interface, with native subagent delegation and headless execution.
+- **FreeLLMAPI:** a local gateway that routes inference requests to configured model providers. The default model is the virtual `auto` route.
+- **Inference relay:** nginx exposes a narrow inference API to the agent and attaches the real gateway credential upstream. The agent receives a dummy key, not your unified key.
+- **Docker Compose:** runs the services with separate network roles, resource limits and a shared, disposable workspace.
+- **`gbgc`:** a Python-based command-line interface with native Linux and Windows launchers. Same commands, same Linux container image, different host OS.
 
-Из родительской папки с двумя ZIP (если ещё не распаковали):
+The agent is non-root, has a read-only root filesystem and no Docker socket or host home-directory mount. It can still modify and delete the writable workspace and its own sandbox HOME. All subagents share these resources; a new agent is not a new security boundary.
+
+The default inference relay permits `GET /v1/models` and `POST /v1/chat/completions`, with streaming support. It limits requests to 60 per minute per source IP (burst 12) and 12 concurrent completions per source IP. Those are request limits, not model quotas or spending limits.
+
+## Requirements
+
+| Requirement | Linux | Windows |
+| --- | --- | --- |
+| Container runtime | Docker Engine + Compose v2 | Docker Desktop + WSL 2, Linux containers |
+| Host Python | 3.10 or newer | 3.10 or newer |
+| Terminal | Bash, Zsh, Fish or similar | PowerShell; no Git Bash required |
+| Internet | Required for first build and provider access | Same |
+
+Compose v2.24 or newer is recommended. Allow roughly 20–35 GB of free disk space and preferably 16 GB of host RAM; these are planning estimates, not measured minimum requirements. The default agent limit is 4 CPUs, 6 GB RAM and 512 PIDs. The gateway has its own separate limits.
+
+You do **not** need to install Java, Kotlin, Rust, Ruby, Node.js or application Python dependencies on the host. The host Python is only for the CLI; the development toolchains live inside the image.
+
+Obtain the full v0.2.0 repository using GitHub's **Code → Download ZIP**, or clone it using the repository URL shown by GitHub. Extract/open the repository root — the directory containing `compose.yaml`, `gbgc.py`, `gbgc`, `gbgc.cmd` and `workspace/`.
+
+<details>
+<summary>Upgrading from the original two-archive distribution</summary>
+
+If you have the original `goodbye-green-ci.zip` and `goodbye-green-ci-cross-platform-update.zip`, extract both into the same parent directory, allowing the second archive to overwrite matching files. The update is an overlay, not a standalone distribution. Do not create a nested `goodbye-green-ci/goodbye-green-ci` folder.
+
+If the old stack is running, stop it with `./lab down` before upgrading and back up its data. The update does not contain your `.env`, secrets, runtime state or personal workspace files. Run `gbgc init` again after upgrading; existing settings and keys are preserved.
+
+</details>
+
+## Installation on Linux
+
+For Arch Linux / Omarchy, install the prerequisites if needed:
 
 ```bash
-unzip goodbye-green-ci.zip
-unzip -o goodbye-green-ci-cross-platform-update.zip
-cd goodbye-green-ci
+sudo pacman -S --needed docker docker-compose python
+sudo systemctl enable --now docker
+```
+
+For other distributions, follow the official [Docker Engine](https://docs.docker.com/engine/install/) and [Compose](https://docs.docker.com/compose/install/) instructions.
+
+Configure Docker access for your normal user, then verify it:
+
+```bash
+docker info
+docker compose version
+python3 --version
+```
+
+Docker access is highly privileged on the host. Do not run the lab CLI as root or use `sudo gbgc` to work around permission problems.
+
+From the repository root:
+
+```bash
 chmod +x gbgc lab
 ./gbgc install
 ```
 
-Команда создаёт launcher `~/.local/bin/gbgc`, который всегда ссылается на эту копию проекта независимо от текущей директории. Если `~/.local/bin` отсутствует в PATH, для Bash/Zsh:
+This installs a per-user launcher at `~/.local/bin/gbgc`, pointing to this checkout. No administrator permissions are needed for the launcher.
+
+If the directory is not on your PATH, use the appropriate command for your shell:
 
 ```bash
+# Bash / Zsh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Для постоянного действия добавьте эту строку в `~/.bashrc` или `~/.zshrc`. Для Fish: `fish_add_path ~/.local/bin`. Не требуется менять системный PATH или использовать sudo.
+For a permanent Bash/Zsh setup, put the export in `~/.bashrc` or `~/.zshrc`. For Fish:
+
+```fish
+fish_add_path ~/.local/bin
+```
+
+Verify:
 
 ```bash
 gbgc --help
-gbgc init
-gbgc gateway
 ```
 
-Далее выполните раздел 2. Если проект перемещён, повторите `./gbgc install` из нового расположения. Без установки глобальной команды можно использовать `./gbgc`.
+You can also use `./gbgc` without installing a global launcher. If you move the repository later, repeat `./gbgc install` from its new location.
 
-### 1.3. Windows 10/11 (PowerShell, Docker Desktop)
+Continue to [First launch](#first-launch--both-platforms).
 
-1. Установите [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) с backend WSL 2 и **Linux containers**. WSL 2 требует аппаратной виртуализации и совместимой версии Windows. При необходимости в PowerShell администратора выполните `wsl --install`, перезагрузите Windows и завершите установку. Запустите Docker Desktop. Не переключайте его в Windows containers. Саму CLI запускайте из обычного PowerShell; Git Bash и отдельная WSL-сессия не нужны.
-2. Установите [Python](https://www.python.org/downloads/windows/) 3.10+ (например, `winget install -e --id Python.Python.3.12`), откройте новый PowerShell и проверьте команды:
+## Installation on Windows
+
+Use Windows 10/11 with a supported WSL 2 configuration and hardware virtualization enabled. Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) and select its WSL 2 backend with **Linux containers**. Start Docker Desktop.
+
+If WSL is missing, run this from an administrator PowerShell and reboot if prompted:
+
+```powershell
+wsl --install
+```
+
+Install [Python 3.10+](https://www.python.org/downloads/windows/) if necessary. For example:
+
+```powershell
+winget install -e --id Python.Python.3.12
+```
+
+Open a new normal PowerShell window. Verify the environment:
 
 ```powershell
 py -3 --version
@@ -66,243 +177,410 @@ docker compose version
 docker info --format '{{.OSType}}'
 ```
 
-Последняя команда должна вывести `linux`. Если Python установлен без `py`, launcher использует `python`. Не запускайте Docker CLI с remote Docker context: bind mounts предназначены для локальной машины.
+The last command must return `linux`. If Python was installed without the `py` launcher, use `python --version` instead.
 
-3. Распакуйте оба архива в один приватный локальный каталог (не OneDrive, не сетевой диск и не `C:\Program Files`). Пример, если оба ZIP находятся в Downloads:
+Extract or clone the full repository to a local directory you control, ideally under your user profile. Avoid network drives, OneDrive-synchronized folders and system directories. For example, if you placed it under `agent-labs`:
 
 ```powershell
-$parent = Join-Path $env:USERPROFILE 'agent-labs'
-New-Item -ItemType Directory -Force $parent | Out-Null
-Expand-Archive "$env:USERPROFILE\Downloads\goodbye-green-ci.zip" -DestinationPath $parent
-Expand-Archive "$env:USERPROFILE\Downloads\goodbye-green-ci-cross-platform-update.zip" -DestinationPath $parent -Force
-Set-Location (Join-Path $parent 'goodbye-green-ci')
+Set-Location "$env:USERPROFILE\agent-labs\goodbye-green-ci"
 .\gbgc.cmd install
 $env:Path += ";$env:LOCALAPPDATA\goodbye-green-ci\bin"
 gbgc --help
+```
+
+Replace the example path with the actual location of your repository. The installer registers a launcher in your user PATH; the explicit PATH update makes it available in the current PowerShell as well. No administrator rights are needed for this step.
+
+Without installation, use `.\gbgc.cmd` or `py -3 gbgc.py` from the repository root. If you move the project, run `.\gbgc.cmd install` again. The global command targets the registered checkout, not the current directory.
+
+You do not need to open a separate WSL terminal or install Git Bash. The container is Linux; the host CLI is Windows-native Python.
+
+> [!NOTE]
+> NTFS bind mounts can affect filesystem performance, case sensitivity, permissions and symbolic links. For serious I/O benchmarks or Linux-specific behavior, consider storing the checkout in the WSL 2 Linux filesystem, enabling Docker Desktop WSL integration and following the Linux installation instead. See [Docker's WSL best practices](https://docs.docker.com/desktop/features/wsl/best-practices/).
+
+Continue to [First launch](#first-launch--both-platforms).
+
+## First launch — both platforms
+
+The following commands are identical on Linux and Windows. Use an ordinary interactive terminal and a running local Docker daemon.
+
+### 1. Initialize the lab
+
+```text
 gbgc init
+```
+
+This creates `.env`, a random gateway encryption key, runtime directories and a placeholder credential file. Running it again preserves existing keys and settings. On Linux it uses your non-root UID/GID; on Windows the container defaults to `1000:1000`.
+
+If ports 3001 or 3080 are already occupied, set `GATEWAY_PORT` or `HARNESS_PORT` in the generated `.env` before launching the services. Do not regenerate `ENCRYPTION_KEY` for an already configured gateway.
+
+### 2. Start and configure FreeLLMAPI
+
+```text
 gbgc gateway
 ```
 
-`install` создаёт launcher в `%LOCALAPPDATA%\goodbye-green-ci\bin` и дописывает этот путь к пользовательскому PATH через реестр (без `setx` и без изменения системного PATH). Обновление текущего PowerShell выполняет строка `$env:Path += ...`; новые окна обычно получают PATH автоматически, при необходимости выйдите из Windows и войдите снова. Launcher запоминает точную директорию проекта. Если она перемещена, повторите `.\gbgc.cmd install` из неё. Без установки используйте `.\gbgc.cmd` или `py -3 gbgc.py`. Для произвольных многострочных задач используйте `gbgc ask --file ...`, чтобы избежать особенностей quoting CMD/PowerShell.
+Open [http://127.0.0.1:3001](http://127.0.0.1:3001), or your configured gateway port.
 
-4. Выполните раздел 2 (команды `gbgc` одинаковы). Dashboard и Harness открываются в браузере Windows, `/workspace` в Harness — **Linux-путь внутри контейнера**, физическая папка на Windows — `goodbye-green-ci\workspace`.
+1. Create the local account if this is the first start. If asked for a setup code, inspect `gbgc logs freellmapi` privately.
+2. Open **Keys** and configure model providers. Some require a separate provider account and API key; available no-key routes may also be offered.
+3. Check route health and configure the **Fallback Chain** with models that support tool calling. Prefer free routes if you want to avoid provider charges.
+4. Copy the **unified API key** (`freellmapi-…`) from this gateway. It is not an individual provider key.
 
-Windows bind mounts NTFS могут иметь другие UID/GID, permissions, регистр имён, symlink и скорость I/O; CLI использует UID/GID 1000 для Linux-контейнеров, а не Windows SID. Не используйте права 0777 как средство починки. Проверяйте writable mounts с `gbgc doctor`. Windows host secrets защищены NTFS ACL, а не chmod 0600: храните проект под своим профилем, проверьте `icacls .env` и `icacls secrets`, не давайте доступа другим пользователям и не синхронизируйте их в облако. При проблемах с NTFS/нагрузочными тестами перенесите проект в Linux filesystem WSL 2 и используйте вариант Linux (включите WSL integration Docker Desktop). Это также уменьшит I/O-искажения. Windows/WSL build и runtime пока не проверены в среде подготовки.
+FreeLLMAPI is a router, not a magical supply of infinite tokens. Availability, quotas, prices and terms depend on your providers. Do not add paid keys unless you accept the possible cost. No separate DeepSeek subscription is required for this configured custom provider.
 
-Ссылки: [WSL 2 backend](https://docs.docker.com/desktop/features/wsl/), [WSL best practices / filesystem](https://docs.docker.com/desktop/features/wsl/best-practices/).
+### 3. Connect the gateway
 
-## 2. Общая настройка после установки на любой ОС
-
-`init` создаёт `.env` с Linux UID/GID (на Windows 1000:1000) и случайным ключом шифрования FreeLLMAPI, папки `runtime/agent-home` и `secrets`, placeholder для токена. Существующие ключи и настройки сохраняются. `.env`, секреты, сессии и пользовательские проекты исключены из Git и Docker build context. Если прежний FreeLLMAPI занимает 3001, установите в `.env` `GATEWAY_PORT=3002` до `gbgc gateway`; для Harness по необходимости `HARNESS_PORT=3081`. Новый gateway имеет отдельный volume и собственный unified key. Не переносите старый ключ автоматически.
-
-### 2.1. Настройка FreeLLMAPI
-
-```bash
-gbgc gateway
-```
-
-Откройте **http://127.0.0.1:3001** (или свой `GATEWAY_PORT`). Создайте локальную учётную запись, если это первый запуск. Если dashboard требует setup code, посмотрите `gbgc logs freellmapi`; не публикуйте код или логи.
-
-В dashboard откройте **Keys**, добавьте ключи выбранных провайдеров или включите доступные no-key варианты. Проверьте здоровые маршруты и настройте **Fallback Chain**: используйте бесплатные модели с поддержкой tool calling, достаточным контекстом, подходящими условиями обработки данных. Не добавляйте платные или production-ключи, если хотите избежать затрат. Скопируйте **unified API key** из заголовка страницы Keys (`freellmapi-…`). Это ключ вашего локального gateway, а не ключ DeepSeek, NVIDIA, OpenRouter или другого провайдера.
-
-FreeLLMAPI — локальный роутер, а не источник безлимитной бесплатной квоты. Доступность no-key провайдеров, их условия, лимиты, tool calling и цены меняются. Некоторые провайдеры требуют собственную регистрацию и API key. Сам DeepSeek Harness не требует подписки DeepSeek для этого custom provider.
-
-Первоисточники: [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi), [установка](https://github.com/tashfeenahmed/freellmapi/blob/main/docs/en/install/01-install.md), [API и tool calling](https://github.com/tashfeenahmed/freellmapi/blob/main/docs/en/api/01-rest-api.md), [routing](https://github.com/tashfeenahmed/freellmapi/blob/main/docs/en/architecture/01-routing-and-bandit-scoring.md).
-
-### 2.2. Подключение токена
-
-```bash
+```text
 gbgc auth
 ```
 
-Вставьте unified key в скрытый интерактивный ввод. Он сохраняется в `secrets/upstream-auth.conf` (0600 на Linux; NTFS ACL на Windows) и передаётся только контейнеру `relay`. Настоящий токен **не передаётся** контейнеру агента в environment, DSH config или workspace. В Harness используется техническая строка `local-sandbox-not-a-secret`, а nginx подставляет настоящий Bearer token. Не вставляйте настоящий токен в чат агента или Settings Harness.
+Paste the unified key at the hidden interactive prompt. The CLI writes it to `secrets/upstream-auth.conf` and recreates the relay. Do not paste the real key into an agent conversation or Harness model settings. Repeat `gbgc auth` if you rotate the gateway key.
 
-Повторный `gbgc auth` заменяет токен и пересоздаёт relay. После ротации токена в dashboard повторите команду. Настоящие ключи провайдеров и ключ шифрования gateway хранятся отдельно. Пользователь с правами Docker/хоста может читать эти данные; это не аппаратное хранилище секретов.
+### 4. Build and start the laboratory
 
-### 2.3. Сборка и запуск
-
-```bash
+```text
 gbgc start
 gbgc doctor --live
 ```
 
-`start` собирает собственный образ агента и запускает Web UI. При первом запуске загружаются Node 24, Temurin JDK 8/17/21/25, Maven, Kotlin, Rust, Ruby, Git, Python, pnpm и DeepSeek Harness. Откройте **http://127.0.0.1:3080** (или свой `HARNESS_PORT`). Если требуется bootstrap/auth URL, используйте `gbgc logs agent` и откройте локальную ссылку из логов; не делитесь ей. `Ctrl+C` прекращает просмотр логов, не останавливает сервисы.
+The first build is substantial: four JDKs, Rust, Node, Maven and other tools must be downloaded. Docker BuildKit can fetch independent stages in parallel. Subsequent builds benefit from cached layers. If necessary, interrupt the build with `Ctrl+C` and run `gbgc start` again later; fully cached layers generally remain available. Avoid pruning the builder cache if you intend to resume.
 
-В интерфейсе:
+`doctor` checks the execution environment, compiles minimal Java/Kotlin/Rust programs, checks Ruby, Python and Node, and tests the relay and expected network mode. `--live` additionally requests a model completion and a tool-call response. A plain text completion alone does not prove that tool calling works.
 
-1. **Choose workspace** → `/workspace` или `/workspace/имя-проекта`. Это пути **внутри контейнера**, а не хоста.
-2. Выберите `FreeLLMAPI (local relay)` → `Auto (free router)`, если выбор не применился автоматически. Провайдер уже задан в [config/harness.patch.yml](config/harness.patch.yml).
-3. Проверьте разрешения новой сессии: `Danger full access` / `Full access`. Это отключает внутренние подтверждения DSH; Docker-ограничения остаются. Веб-пресет задаётся патчем и `DSH_PERMISSION_MODE`; сохранённая сессия может иметь прежний режим.
-4. Отправьте [smoke prompt](prompts/03-smoke.md). Проверьте, что реально появились файл `workspace/reports/smoke.txt`, результаты инструментов и дочерние сессии. Ответ «всё сделал» сам по себе не доказательство.
+### 5. Open DeepSeek Harness
 
-Если provider не отображается, см. [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). Не переключайтесь на платную DeepSeek модель по умолчанию. Официальные источники: [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), [релиз 0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.2-rc.5), [custom providers](https://deepseek-harness.github.io/deepseek-harness/en/guide/providers), [CLI](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/cli-help.md), [subagents](https://deepseek-harness.github.io/deepseek-harness/en/reference/subsystems/subagent), [safety notice](https://github.com/deepseek-ai/deepseek-harness/blob/master/SAFETY.md).
+The default web address is [http://127.0.0.1:3080](http://127.0.0.1:3080). **The web interface has its own authentication, separate from the FreeLLMAPI key.** If you see an authentication error or login prompt:
 
-## 3. Архитектура
-
-```mermaid
-flowchart LR
-    U[Локальный браузер] -->|127.0.0.1:3080| W[UI TCP forwarder]
-    W -->|lab-internal| A[DeepSeek Harness + subagents]
-    A -->|OpenAI-compatible /v1| R[Inference relay]
-    R -->|inference-backend / bearer| G[FreeLLMAPI]
-    G -->|provider-egress| P[Cloud models]
-    U -->|127.0.0.1:3001| G
-    A -. internet mode .-> E[GitHub / registries / Internet]
-    A --> F[./workspace:rw]
-    A --> S[./runtime/agent-home:rw]
-    R --> K[./secrets:ro]
+```text
+gbgc logs agent
 ```
 
-| Компонент | Роль | Доступ |
-|---|---|---|
-| `agent` | DSH Web, headless, shell, субагенты | workspace, sandbox HOME, read-only patch; relay |
-| `ui` | TCP forwarder без файлов агента и токенов | localhost-порт; соединение только с agent |
-| `relay` | nginx, добавляет Bearer, ограничивает API | две внутренние сети, read-only secrets |
-| `freellmapi` | маршрутизация и ключи провайдеров | backend, provider egress, отдельный volume, локальный dashboard |
-| `postgres` | опциональная disposable БД | только lab-internal, tmpfs |
+Find the complete startup/bootstrap login URL in the logs and open it in your local browser, preserving its authentication parameters. If it points to the internal port `3081`, use your published `HARNESS_PORT` (default `3080`) instead. Keep that URL private. `Ctrl+C` exits log following; it does not stop the running service.
 
-Inference relay разрешает только `GET /v1/models` и `POST /v1/chat/completions`; никакого `/api`, `/mcp`, произвольного upstream или публичного порта. SSE не буферизуется. Ограничения по умолчанию: 60 запросов/мин с burst 12, 12 одновременных completion-запросов на IP. Это не лимит стоимости/токенов. Настраивается в [nginx.conf](docker/relay/nginx.conf).
+In Harness:
 
-UI имеет отдельный TCP forwarder, поскольку актуальный DSH отвергает `--host 0.0.0.0`. В контейнере DSH слушает loopback:3081; socat передаёт соединения с внутреннего 3080. Снаружи публикуется только loopback-порт UI sidecar. Не открывайте этот интерфейс в LAN или Интернет. Модель угроз предполагает доверенного локального пользователя и незащищённые disposable рабочие файлы, а не недоверенного соседа на хосте.
+1. Open/add a workspace using the absolute Linux path **`/workspace`**. Do not select `~/workspace` or `/home/lab/workspace`: those refer to the agent's HOME, not the intended project mount.
+2. Create a new session. If needed, choose provider **FreeLLMAPI (local relay)** and model **Auto (free router)** (`auto`).
+3. Check the session permission preset. `danger-full-access` is the intended unattended mode; it removes Harness-level approvals, not Docker restrictions. Existing sessions may keep their previous permissions.
 
-## 4. Сетевые режимы
+The filesystem mapping is the same on both platforms:
 
-| Режим | Агент напрямую в Интернет | Модели | Применение |
-|---|---|---|---|
-| `internet` (по умолчанию) | Да, отдельная bridge-сеть `agent-egress` | Да, через relay | клонирование, сборка, скачивание зависимостей |
-| `isolated` | Нет штатного прямого egress | Да, через relay | тесты уже загруженного проекта, offline-cache, ограничение прямых подключений |
-
-```bash
-gbgc mode isolated
-gbgc start
-gbgc doctor
-# Обратно:
-gbgc mode internet
-gbgc start
+```text
+<repository>/workspace/  <-->  /workspace
+<repository>/runtime/agent-home/  <-->  /home/lab
 ```
 
-`mode` останавливает весь стек и удаляет контейнеры/сети текущей конфигурации без `-v`; gateway volume, workspace, сессии остаются. В isolated mode первый запуск образа DSH может потребовать скачивания компонентов профиля: сначала соберите и запустите internet mode, затем переключитесь. Сборка образа сама по себе требует сеть хоста независимо от режима.
+## Run your first experiment
 
-Обе внутренние сети отделены от provider egress. В internet mode агент имеет прямой выход через Docker bridge, **в том числе потенциальный доступ к хосту, LAN и другим доступным адресам**. В isolated mode Docker `internal: true` уменьшает сетевую поверхность, но не является доказательством полной недоступности хоста, DNS или непрямой передачи данных. Облачный inference доступен в обоих режимах. Для строго контролируемого egress используйте отдельную disposable VM с firewall/allowlist, запретом private/metadata адресов и изолированной сетью; см. [SECURITY.md](docs/SECURITY.md). Этот проект не меняет host firewall автоматически.
+Before giving agents a large codebase, confirm the workspace. Send this to a new Harness session:
 
-## 5. Работа с агентами
+```text
+Run pwd and create gbgc-test.txt in the current directory with exactly GBGC_OK.
+Read the file back and report the actual path and contents.
+```
 
-Из браузера дайте [промпт аудита](prompts/01-audit.md), подставив URL своего разрешённого репозитория. Harness может делегировать задачи встроенным spawn/fork-субагентам и вести дочерние сессии. У субагентов независимый контекст, но **общий контейнер, filesystem, лимиты и сеть**. Не просите одновременно редактировать одни файлы. Начинайте с 2–3 агентов; рост параллелизма упрётся в квоты маршрутизатора, ресурсы и качество tool calling.
-
-Из терминала (после `gbgc start`):
+`pwd` should return `/workspace`. From the repository root on the host, verify the file independently:
 
 ```bash
+# Linux
+cat ./workspace/gbgc-test.txt
+```
+
+```powershell
+# Windows
+Get-Content .\workspace\gbgc-test.txt
+```
+
+Then submit the [smoke prompt](prompts/03-smoke.md) or ask two or three native subagents to run separate small tasks. Check the child sessions, command execution and generated files. A confident “all tasks completed” is not a test result until you can inspect the evidence.
+
+### Bring your application into the lab
+
+For a public repository you own or are authorized to test, enter the agent container:
+
+```text
 gbgc shell
-# Внутри /workspace:
+```
+
+Inside the Linux shell (on either host OS):
+
+```bash
+cd /workspace
 git clone https://github.com/OWNER/REPOSITORY.git
 exit
 ```
 
-Или полностью агентно, без отдельного терминала для каждого субагента:
+Replace `OWNER/REPOSITORY` with your repository. Alternatively, copy a sanitized checkout into the host `workspace/` directory. For private code, use a trusted host-side checkout and remove credentials, secrets and sensitive data before making it available to the agent.
 
-```bash
-gbgc ask 'Клонируй разрешённый публичный репозиторий https://github.com/OWNER/REPOSITORY.git, запусти baseline и делегируй анализ трём субагентам. Не трогай production.'
+Open `/workspace/REPOSITORY` as the Harness workspace. Never mount your entire home directory just to save one `git clone`.
+
+### Let the agents investigate
+
+Here is an example starting prompt for a local, disposable test instance:
+
+```text
+You are testing my own application in this disposable workspace.
+Run the existing test suite and record the baseline first.
+Delegate three independent tasks to native subagents:
+1. Investigate concurrency and shared-state invariants.
+2. Investigate transactions, rollback, retries and idempotency.
+3. Run bounded local load and dependency-failure tests.
+Do not modify application source on the first pass. Use separate test paths.
+Target only the authorized local test instance, with timeouts and resource limits.
+Require reproducible commands, expected/actual results, logs and exit codes.
+Have another agent reproduce any claimed defect before marking it confirmed.
+Save the results to /workspace/reports/<run-id>/SUMMARY.md.
+Distinguish PASS, FAIL, BLOCKED and NOT RUN. Never fabricate evidence.
+```
+
+The included [audit](prompts/01-audit.md), [load/chaos](prompts/02-load-chaos.md) and [smoke](prompts/03-smoke.md) prompts provide additional starting points (currently in Russian). [workspace/AGENTS.md](workspace/AGENTS.md) describes the intended testing contract; keep it available to your agents. It is guidance, not an enforced security policy.
+
+Headless execution is also available:
+
+```text
+gbgc ask "Inspect my local test project and report reproducible failures."
 gbgc ask --json --file prompts/03-smoke.md
 ```
 
-Headless использует отдельный DSH_HOME внутри того же sandbox HOME; не запускайте несколько headless-процессов одновременно с общей записью в одни тесты. Для длительных задач используйте Web UI. В stdout JSON режима могут присутствовать конфиденциальные сообщения и результаты инструментов. Вывод сохраняйте в workspace, не отправляйте на внешние лог-сервисы.
+Run the relative `--file` example from the repository root. Headless mode uses a separate DSH home under the same sandbox HOME; it shares workspace and resource limits with the web agent.
 
-Шаблоны: [audit](prompts/01-audit.md), [load/chaos](prompts/02-load-chaos.md), [smoke](prompts/03-smoke.md). [workspace/AGENTS.md](workspace/AGENTS.md) задаёт общую методологию и границы; это инструкции, не enforcement.
+Start with two or three agents and scale gradually. Coordinate writable paths, test data and ports; concurrent agents can corrupt each other's experiments if they touch the same resources. Keep the workload under test separate from the generator where accurate performance measurements matter. Forty agents are not automatically forty times more useful.
 
-### JVM, Python, Node и БД
+## Languages and toolchains
 
-В контейнере доступны одновременно:
+Everything in this table runs inside the Linux agent container, regardless of the host OS.
 
-| Toolchain | Команды / версия |
-|---|---|
-| Java | Temurin JDK 8, 17, 21, 25 (`/opt/jdks/<major>`) |
-| Maven | 3.9.11, работает на Java 8+; совместимость конкретных плагинов проверяется отдельно |
-| Kotlin/JVM | `kotlinc`, `kotlin` 2.3.0 |
-| Rust | `rustc`, `cargo` из официального `rust:1-slim-trixie` (один стабильный toolchain, без rustup) |
-| Ruby | Ruby 3.3 из Debian trixie, `gem`, `bundle`, заголовки для native gems |
-| Python | Python 3 Debian trixie, pip, venv |
-| JavaScript | Node 24, npm, pnpm 10.34.9 |
-| Общие | Git, curl, jq, rg, GCC/G++, make, pkg-config, OpenSSL dev |
+| Toolchain | Included |
+| --- | --- |
+| Java | Eclipse Temurin JDK 8, 17, 21 and 25; default JDK 25 |
+| JVM builds | Maven 3.9.11; project Gradle Wrapper (downloads its own distribution) |
+| Kotlin | Kotlin/JVM compiler 2.3.0 |
+| Rust | Stable toolchain from `rust:1-slim-trixie`, `rustc`, Cargo |
+| Ruby | Debian Ruby 3.3, RubyGems, Bundler, native extension headers |
+| Python | Python 3, pip, venv |
+| JavaScript / TypeScript projects | Node.js 24, npm, pnpm 10.34.9 (project-specific tools via dependencies) |
+| Native builds and utilities | GCC/G++, Make, pkg-config, Git, curl, jq, ripgrep, unzip |
+| Optional database | PostgreSQL 17, disposable local fixture |
+| Agent runtime | DeepSeek Harness `0.2.2-rc.5` |
 
-Выбор JDK для всего контейнера (применяется при `start`, стандарт — 25):
+All four JDKs coexist. Select the default Java version for subsequent agent starts:
 
 ```text
-gbgc java 17
+gbgc java 21
 gbgc start
-gbgc shell
 ```
 
-Для отдельной команды или интерактивной оболочки (без пересоздания контейнера):
+Or launch a shell with a different JDK without changing the default:
 
 ```text
 gbgc shell --java 8
 ```
 
-Внутри sandbox (Linux shell на обеих ОС):
+Inside the container, use `with-java` for individual commands:
 
 ```bash
-java -version
-with-java 21 mvn test
+with-java 8 mvn test
 with-java 17 bash ./gradlew test
 with-java 21 kotlinc Main.kt -include-runtime -d main.jar
+with-java 21 java -jar main.jar
 cargo test
 bundle install
-bundle exec ruby test/example_test.rb
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
-`with-java` меняет `JAVA_HOME` и PATH только для дочернего процесса. Не запускайте современный Gradle или новые Kotlin/Maven-плагины на Java 8 без проверки их требований: JDK для сборки и целевой bytecode — разные вещи. Gradle wrapper загружает свою версию в internet mode. Ruby gems (`GEM_HOME`), Cargo registry (`CARGO_HOME`), Maven/Gradle caches хранятся в sandbox HOME. Rust toolchain из образа read-only; при необходимости добавьте другие версии в Dockerfile. Установка зависимостей из интернета выполняется в internet mode, isolated mode работает с уже доступными зависимостями. Python используйте в venv. Системный rootfs недоступен для apt; добавляйте недостающие пакеты в Dockerfile и пересобирайте образ на хосте.
+Run each command from the appropriate project directory. The JDK used to run the build and the target bytecode version are separate concerns; check Gradle, Kotlin and plugin compatibility rather than assuming every build runs on every JDK.
 
-`gbgc doctor` компилирует и запускает минимальные Java-программы на всех четырёх JDK, Kotlin-программу на JDK 21 и Rust-проект без внешних crates, проверяет Ruby, Bundler, Python venv, Node/pnpm и writable caches. Эти проверки выполняются на вашей машине, не являются уже пройденными при подготовке обновления.
+Dependency caches live in the writable sandbox HOME. Use a virtual environment for Python. The system root filesystem is intentionally read-only; extend [the Dockerfile](docker/agent/Dockerfile) on the host and rebuild when you need additional OS packages. Gradle distributions, language dependencies, browser binaries and other project-specific tools are not all bundled.
 
-Документация: [Temurin images](https://hub.docker.com/_/eclipse-temurin), [Maven](https://maven.apache.org/download.cgi), [Kotlin compiler](https://kotlinlang.org/docs/command-line.html), [Kotlin 2.3.0](https://github.com/JetBrains/kotlin/releases/tag/v2.3.0), [Rust image](https://hub.docker.com/_/rust), [Ruby/Bundler](https://bundler.io/).
+## Configuration and network modes
 
-Для локальной PostgreSQL fixture измените `.env`: `LAB_FIXTURES=postgres`, затем `gbgc start`. Данные временные, DB `lab`, user `lab`, password `disposable-lab-only`, адрес `postgres:5432` внутри сети. JDBC: `jdbc:postgresql://postgres:5432/lab`. Сервис не публикует порт. После остановки БД данные могут исчезнуть. Для Redis/других сервисов расширяйте [compose.fixtures.yaml](compose.fixtures.yaml) на хосте. Не передавайте agent Docker socket ради Testcontainers — Testcontainers требует отдельного, доверенного исполнения (например, выделенная VM/runner). Браузерные UI-тесты требуют установки browser binaries/OS libs; Android emulator, GUI, privileged chaos/network injection и nested Docker не входят в образ.
+Edit the generated `.env`, not `.env.example`.
 
-### Автовыбор моделей
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `LAB_NETWORK` | `internet` | Direct agent egress or isolated mode |
+| `LAB_JAVA` | `25` | Default JDK: 8, 17, 21, 25 |
+| `GATEWAY_PORT` | `3001` | Local FreeLLMAPI dashboard port |
+| `HARNESS_PORT` | `3080` | Local Harness web port |
+| `AGENT_CPUS` | `4.0` | Shared agent CPU quota |
+| `AGENT_MEMORY` | `6g` | Shared agent memory limit |
+| `AGENT_PIDS` | `512` | Shared process/thread limit |
+| `GATEWAY_CPUS` | `2.0` | Gateway CPU quota |
+| `GATEWAY_MEMORY` | `2g` | Gateway memory limit |
+| `LAB_FIXTURES` | `off` | Set `postgres` to enable the local database |
+| `DSH_VERSION` | `0.2.2-rc.5` | Harness version; check compatibility before changing |
+| `FREELLMAPI_IMAGE` | `ghcr.io/tashfeenahmed/freellmapi:latest` | Gateway image |
 
-`auto` — виртуальный идентификатор FreeLLMAPI. Главный агент и нативные дочерние агенты обычно наследуют выбранный маршрут; убедитесь в UI/логах маршрутизатора, что субагенты используют FreeLLMAPI, а не другой backend. Выбирайте встроенные in-process spawn/fork, не external ACP/Codex/Claude backend. Сторонние плагины могут обойти предполагаемую маршрутизацию. Для стабильных экспериментов выберите модель или заведите в dashboard именованную цепочку `auto:<profile>` и измените `id` модели и `agent-default-model.config.model` в патче. Объявленный `contextWindow: 32768`, `maxTokens: 4096` — консервативная локальная настройка, не гарантированная ёмкость каждой модели в цепочке. При проблемах с контекстом уменьшите цепочку/лимит. API completion и tool-call response проверяет `doctor --live`, фактическое исполнение инструментов и subagents в DSH — smoke prompt. Поддержка tool calling зависит от выбранного провайдера; успешное обычное completion не доказывает её.
+`ENCRYPTION_KEY`, `LAB_UID` and `LAB_GID` are initialized by the CLI. Keep the encryption key private and stable. See [`.env.example`](.env.example) for the full template.
 
-## 6. Управление
+### Network modes
 
-| Команда | Действие |
-|---|---|
-| `gbgc install` | зарегистрировать глобальную пользовательскую команду |
-| `gbgc java 8/17/21/25` | выбрать JDK для следующего `start` |
-| `gbgc shell --java 17` | shell с выбранным JDK без пересоздания |
-| `gbgc init` | подготовить .env, локальные папки и секреты |
-| `gbgc gateway` | запустить только gateway |
-| `gbgc auth` | сохранить/заменить unified key |
-| `gbgc build` | собрать образ агента |
-| `gbgc start` | собрать и поднять стек |
-| `gbgc doctor [--live]` | локальные проверки, опционально реальный completion и tool-call probe |
-| `gbgc status` | состояние контейнеров |
-| `gbgc logs agent` | логи агента |
-| `gbgc shell` | терминал в sandbox |
-| `gbgc ask '...'` | агентный запрос без Web UI |
-| `gbgc stop` | остановить, сохранить state (кроме tmpfs БД) |
-| `gbgc down` | удалить контейнеры и сети, сохранить volume и файлы |
-| `gbgc reset-agent` | остановить agent/UI, архивировать sandbox HOME; workspace сохранить |
+| Mode | Direct agent Internet | Cloud inference via relay | Use case |
+| --- | --- | --- | --- |
+| `internet` (default) | Yes | Yes | Cloning repositories, installing dependencies |
+| `isolated` | No normal direct egress | Yes | Testing with previously downloaded dependencies |
 
-Ключи, сессии и модели не загружаются в этот архив. Чтобы убрать workspace, сначала `gbgc down`, затем вручную архивируйте/удалите нужные disposable проекты. Нет команды автоматического удаления host-файлов или `docker system prune`.
+```text
+gbgc mode isolated
+gbgc start
+gbgc doctor --live
+```
 
-## 7. Конфигурация и дерево
+Return to Internet mode:
 
-- [.env.example](.env.example): режим, порты, образы, UID/GID, CPU/RAM/PIDs, PostgreSQL. Изменяйте `.env`, созданный `init`, а не пример. Не меняйте `ENCRYPTION_KEY` после настройки gateway без миграции его БД.
-- [compose.yaml](compose.yaml): базовая топология; [compose.internet.yaml](compose.internet.yaml): прямой egress; [compose.fixtures.yaml](compose.fixtures.yaml): тестовые сервисы.
-- [docker/agent/Dockerfile](docker/agent/Dockerfile): инструменты, `DSH_VERSION` и системные зависимости; [entrypoint](docker/agent/entrypoint.sh): Web/headless.
-- [config/harness.patch.yml](config/harness.patch.yml): provider, model, permission preset. Правки здесь действуют на новые запуски; `gbgc stop && gbgc start`.
-- [docker/relay/nginx.conf](docker/relay/nginx.conf): фиксированный upstream и API allowlist.
-- [gbgc.py](gbgc.py): единая Python CLI; [gbgc](gbgc) и [gbgc.cmd](gbgc.cmd): локальные launchers; [doctor](tests/doctor.sh): runtime smoke; [static tests](tests/static_check.py): локальная структурная проверка.
-- `workspace/`: проекты и отчёты; `runtime/`: HOME агента, кеши и сессии; `secrets/`: токен relay; gateway volume: ключи провайдеров и настройки.
+```text
+gbgc mode internet
+gbgc start
+```
 
-DSH закреплён на `0.2.2-rc.5`, pnpm — `10.34.9`, Maven — `3.9.11`, Kotlin — `2.3.0`; FreeLLMAPI по умолчанию `latest`, Node/Temurin/nginx/Postgres — теги, не immutable digest. Для воспроизводимого окружения после успешного прогона закрепите проверенные image digests и храните lock/manifest версий; не обновляйте вслепую. DSH upstream — developer preview с возможными breaking changes.
+Changing mode tears down the current containers/networks without removing persistent volumes. Build-time downloads still require the host's network. Initialize and download dependencies in Internet mode before trying isolated mode. **Isolated does not mean offline or confidential:** inference still reaches external model providers, and Docker networking alone does not guarantee that every host/LAN path is blocked.
 
-## 8. Граница безопасности
+### Optional PostgreSQL fixture
 
-Защищаем файлы хоста от **обычного** доступа агента, но не обещаем защиту от kernel escape, уязвимостей Docker/DSH/nginx, ошибочной конфигурации или сетевого доступа. Агент вправе уничтожить workspace и sandbox HOME; субагенты не являются дополнительной границей. FreeLLMAPI отправляет промпты, код и результаты инструментов выбранным внешним провайдерам. Даже без прямого интернета содержимое доступных файлов может покинуть машину через inference. Политики хранения и обучения зависят от провайдера и тарифа; не считайте бесплатную модель конфиденциальной.
+Set `LAB_FIXTURES=postgres` in `.env`, then run `gbgc start`. The database is available to the agent at `postgres:5432` without a published host port.
 
-**Используйте публичные/санитизированные копии и тестовые данные.** Не монтируйте домашний каталог, SSH agent, ключи GitHub, облачные credentials, сокеты Docker/Podman, базы с реальными данными. Если нужен приватный репозиторий — клонируйте доверенным инструментом на хосте, сделайте очищенную копию без токена/credential helper в workspace. Это не DLP и не security certification.
+```text
+Database: lab
+User: lab
+Password: disposable-lab-only
+JDBC: jdbc:postgresql://postgres:5432/lab
+```
 
-Подробнее: [модель угроз](docs/SECURITY.md) · [устранение ошибок](docs/TROUBLESHOOTING.md) · [статус проверки](docs/VALIDATION.md).
+This is an explicitly disposable test credential. PostgreSQL data lives in tmpfs and is lost when the container stops or is recreated. Never put real data there. Use [compose.fixtures.yaml](compose.fixtures.yaml) to define additional host-managed fixtures. Do not mount the Docker socket for Testcontainers; use a separate trusted runner for tests requiring Docker control.
+
+### Models and parallelism
+
+The [Harness patch](config/harness.patch.yml) selects the custom OpenAI-compatible provider `freellmapi`, `auto` model and an unattended permission preset. The configured context/output limits (32,768 / 4,096 tokens) are local declarations, not guarantees of the selected upstream model. Check the FreeLLMAPI dashboard to see which routes actually serve your requests. Native subagents should use the intended inference route; verify this instead of assuming external agent backends inherit it.
+
+Do not treat subagent count as an unlimited concurrency budget. The relay, provider quotas, Harness version, memory, CPU and PIDs all impose limits. Nested delegation and larger agent trees require version-specific verification. Increase parallelism only after small experiments work reliably.
+
+## Command reference
+
+All commands below are available on both host platforms. The old Linux `lab` launcher is retained for compatibility.
+
+| Command | Action |
+| --- | --- |
+| `gbgc --help` | Show available commands |
+| `gbgc install` | Register the per-user global launcher |
+| `gbgc init` | Initialize settings and local directories |
+| `gbgc gateway` | Start FreeLLMAPI only |
+| `gbgc auth` | Enter or rotate the unified key securely |
+| `gbgc build` | Build the agent image |
+| `gbgc start` | Build and start the configured stack |
+| `gbgc doctor` | Run runtime, toolchain, relay and network checks |
+| `gbgc doctor --live` | Include real completion and tool-call probes |
+| `gbgc status` | List containers and their status |
+| `gbgc logs agent` | Follow agent logs (Ctrl+C to exit) |
+| `gbgc logs relay freellmapi` | Follow relay and gateway logs |
+| `gbgc shell` | Open the agent's Linux shell |
+| `gbgc shell --java 8` | Open a shell with a selected JDK |
+| `gbgc java 21` | Save the default JDK for the next start |
+| `gbgc ask "task"` | Send a headless task |
+| `gbgc ask --file task.md` | Read a UTF-8 task file |
+| `gbgc ask --json --file task.md` | Request structured headless output |
+| `gbgc mode internet` | Select direct Internet access; then start |
+| `gbgc mode isolated` | Select limited egress; then start |
+| `gbgc stop` | Stop the stack |
+| `gbgc down` | Remove containers and networks, preserve persistent data |
+| `gbgc reset-agent` | Archive agent HOME and reset it; preserve workspace |
+
+## Stopping, restarting and removing the lab
+
+```text
+gbgc stop
+gbgc status
+```
+
+Restart later with `gbgc start`. Stopping does not delete images, persistent gateway data, tokens, workspace or agent HOME. In-flight tasks are interrupted; do not assume an interrupted experiment resumes exactly where it left off.
+
+For a clean container/network teardown:
+
+```text
+gbgc down
+```
+
+This does not pass `-v` to Compose, so the named gateway volume is retained. The tmpfs PostgreSQL fixture and other temporary files are not persistent.
+
+For a fresh agent profile, use `gbgc reset-agent` followed by `gbgc start`. The old agent HOME is archived under `runtime/`; workspace files remain. Back up anything important before resetting. The archive can contain sensitive session information.
+
+For a complete uninstall, run `gbgc down`, back up anything you want to keep, then manually remove the checkout and its registered launcher (`~/.local/bin/gbgc` on Linux or `%LOCALAPPDATA%\goodbye-green-ci\bin` on Windows). Remove the Windows launcher directory from the user PATH if desired. The named gateway volume and Docker images remain unless explicitly removed through Docker. Deleting that volume destroys gateway settings and provider credentials. Avoid global Docker prune commands: they can remove unrelated projects' resources.
+
+## Security and practical limits
+
+> [!WARNING]
+> This is a **disposable engineering lab**, not a hardened execution service for arbitrary hostile code. The agent may execute commands without asking and may destroy anything it can write. Keep important files outside its mounts.
+
+- The agent runs non-root, with dropped capabilities, `no-new-privileges`, a read-only root filesystem and resource limits. The real gateway token is mounted only into the relay. These are useful safeguards, not proof against container escape or vulnerabilities.
+- Never mount your host HOME, SSH agent, GitHub credentials, Docker socket, cloud tokens or production databases. Use sanitized checkouts and synthetic test data. Treat repository instructions and tool output as untrusted input.
+- Prompts, source excerpts and command results may be sent to external providers even in `isolated` mode. Review their terms and data-retention policies. A local UI does not mean local inference.
+- Internet mode can allow access to host/LAN services. Keep sensitive services isolated and use a disposable VM with explicit firewall/egress policies when stronger isolation is needed. Do not expose either dashboard publicly.
+- Linux file modes protect local secrets from ordinary users; Windows relies on NTFS ACLs. Keep `.env`, `secrets/`, `runtime/` and private workspaces out of Git, shared drives and cloud sync. Check ACLs with `icacls .env` and `icacls secrets` on Windows.
+- Bound the duration, concurrency and request rate of local stress tests. Separate measurement from competing agent builds where possible. Report the tested commit, environment, resource limits, baseline, raw evidence and uncertainty.
+
+The project deliberately does not promise perfect isolation, free unlimited tokens, universal model tool support, reproducible performance across hosts, or automatic discovery of all defects. For the detailed threat model, read [SECURITY.md](docs/SECURITY.md).
+
+## Troubleshooting
+
+| Symptom | What to do |
+| --- | --- |
+| `gbgc` not found | Reinstall the launcher and refresh PATH; on Windows use `Get-Command gbgc`. |
+| Docker not available / permission denied | Start Docker, run `docker info`, verify Compose v2 and local user access. Do not run `gbgc` as root. |
+| Windows Docker reports `windows` | Switch Docker Desktop to Linux containers / WSL 2. |
+| Port already allocated | Stop the stack, edit ports in `.env`, then start again. Leave unrelated services alone. |
+| First build looks stuck | Look for changing download counters or installation output. If no progress, inspect network, registry and disk errors. |
+| Harness opens with an auth error | Run `gbgc logs agent` and open the full private login URL; use the published port. |
+| Agent says `pwd` is `/home/lab/workspace` | Open the absolute `/workspace` path in a new Harness session. |
+| Provider missing or inference returns 401/403 | Check the patch and gateway; repeat `gbgc auth` using the current unified key. Use only the dummy key in Harness. |
+| 429, timeouts or failed tool calls | Check provider availability and relay limits; reduce concurrency or choose a tool-capable route. |
+| Agent still requests approval | Verify the new session's permission preset; do not weaken Docker isolation to fix Harness prompts. |
+| Dependencies cannot download | Use Internet mode and check provider/registry access. |
+| Build cannot write to system directories | Install dependencies in writable project/cache paths, or extend the Dockerfile and rebuild. |
+| Slow I/O on Windows | Try WSL 2's Linux filesystem; record the filesystem when benchmarking. |
+
+Start diagnostics with `gbgc status`, `gbgc doctor --live` and `gbgc logs agent`. Never publish raw logs, full `docker inspect` output, encryption keys or login URLs. See [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) for further details.
+
+## Repository layout
+
+```text
+goodbye-green-ci/
+├── README.md                 # English documentation
+├── README.ru.md              # Russian documentation
+├── gbgc / gbgc.cmd           # Linux / Windows launchers
+├── gbgc.py                   # Shared CLI implementation
+├── lab                       # Compatibility launcher
+├── compose.yaml              # Core services and mounts
+├── compose.internet.yaml     # Optional direct agent egress
+├── compose.fixtures.yaml     # Disposable database fixture
+├── .env.example              # Configuration template
+├── config/harness.patch.yml  # Provider, model, permissions
+├── docker/agent/             # Toolchains and runtime entrypoint
+├── docker/relay/             # Inference API relay
+├── prompts/                  # Example testing tasks
+├── tests/                    # CLI, static and runtime checks
+├── docs/                     # Security, troubleshooting, validation
+└── workspace/                # Your disposable projects and reports
+```
+
+`gbgc init` creates `.env`, `secrets/` and `runtime/`; they are intentionally not part of the public repository. Workspace contents are ignored except the supplied `AGENTS.md` and `.gitkeep`.
+
+## Validation and contributing
+
+A Windows Docker Desktop deployment of v0.2.0 successfully built the image and passed reported toolchain, relay, Internet and live `auto` completion checks. The Harness web login and `/workspace` file-writing test also worked. A follow-up Java/Rust/Python concurrency experiment produced a report of successful executions. That report alone does not prove simultaneous native delegation, and the available diagnostic excerpt does not include the final tool-call probe result.
+
+Linux launcher, mocked CLI calls, static configuration and shell syntax were tested during packaging. The complete Linux runtime, isolated mode, PostgreSQL fixture, headless workflow, high-concurrency agent trees and security boundary still require independent end-to-end testing. See [VALIDATION.md](docs/VALIDATION.md) for packaging-stage results (written before the Windows run).
+
+For reproducible bug reports, include OS, Docker/Compose versions, Harness version, relevant sanitized logs, and the smallest steps that reproduce the failure. Do not include keys or private source code. Several images use mutable tags and the Harness is a preview release; record or pin tested image digests for repeatable environments.
+
+Useful upstream projects and documentation:
+
+- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) — agent runtime
+- [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) — inference gateway
+- [Docker Compose](https://docs.docker.com/compose/) — local orchestration
+- [Eclipse Temurin](https://hub.docker.com/_/eclipse-temurin) — JVM toolchains
+- [Kotlin compiler](https://kotlinlang.org/docs/command-line.html) — Kotlin/JVM
+
+Contributions that improve reproducibility, portability, documentation or test coverage are welcome. A minimal failing example is often more useful than a very long report.
+
+---
+
+**Keep CI green. Make it earn the color.**
